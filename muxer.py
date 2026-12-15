@@ -26,7 +26,7 @@ def decode_arabic(raw: bytes) -> str:
 def parse_srt_ms(text: str) -> List[Tuple[int, int, str]]:
     pat = re.compile(
         r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*\n(.*?)(?=\n\s*\n|\Z)",
-        re.DOTALL
+        re.DOTALL,
     )
     blocks = []
     for m in pat.finditer(text):
@@ -95,9 +95,21 @@ def score_match(rel: str, grp: str, fname: str, prov: str) -> Tuple[int, bool]:
     return sc, (eg and sm)
 
 
-async def fetch_synced_srt(session: aiohttp.ClientSession, imdb_id: str, season: Optional[int], episode: Optional[int], grp: str, fname: str) -> Optional[str]:
+async def fetch_synced_srt(
+    session: aiohttp.ClientSession,
+    imdb_id: str,
+    season: Optional[int],
+    episode: Optional[int],
+    grp: str,
+    fname: str,
+) -> Optional[str]:
     async def subdl(lang: str) -> List[Dict]:
-        params = {"api_key": SUBDL_API_KEY, "imdb_id": imdb_id, "languages": lang.upper(), "subs_per_page": 30}
+        params = {
+            "api_key": SUBDL_API_KEY,
+            "imdb_id": imdb_id,
+            "languages": lang.upper(),
+            "subs_per_page": 30,
+        }
         if season:
             params["season_number"] = season
         if episode:
@@ -124,7 +136,12 @@ async def fetch_synced_srt(session: aiohttp.ClientSession, imdb_id: str, season:
         t_lang = "arabic" if lang == "ar" else "english"
         headers = {"X-API-Key": SUBSOURCE_API_KEY, "Content-Type": "application/json"}
         try:
-            async with session.post("https://api.subsource.net/api/searchMovie", headers=headers, json={"query": imdb_id}, timeout=12) as r:
+            async with session.post(
+                "https://api.subsource.net/api/searchMovie",
+                headers=headers,
+                json={"query": imdb_id},
+                timeout=12,
+            ) as r:
                 found = (await r.json()).get("found", [])
                 if not found:
                     return []
@@ -132,7 +149,12 @@ async def fetch_synced_srt(session: aiohttp.ClientSession, imdb_id: str, season:
             payload = {"movieName": link_name, "langs": [t_lang]}
             if season:
                 payload["season"] = f"season-{season}"
-            async with session.post("https://api.subsource.net/api/getMovie", headers=headers, json=payload, timeout=12) as r:
+            async with session.post(
+                "https://api.subsource.net/api/getMovie",
+                headers=headers,
+                json=payload,
+                timeout=12,
+            ) as r:
                 out = []
                 for s in (await r.json()).get("subs", []):
                     rel = s.get("releaseName", "")
@@ -140,7 +162,13 @@ async def fetch_synced_srt(session: aiohttp.ClientSession, imdb_id: str, season:
                         m = re.search(r"[Ss](\d{1,2})[Ee](\d{1,3})", rel)
                         if m and (int(m.group(1)) != season or int(m.group(2)) != episode):
                             continue
-                    out.append({"provider": "Subsource", "release": rel, "sub_id": s.get("subId"), "movie": link_name, "t_lang": t_lang})
+                    out.append({
+                        "provider": "Subsource",
+                        "release": rel,
+                        "sub_id": s.get("subId"),
+                        "movie": link_name,
+                        "t_lang": t_lang,
+                    })
                 return out
         except Exception:
             return []
@@ -154,7 +182,12 @@ async def fetch_synced_srt(session: aiohttp.ClientSession, imdb_id: str, season:
                         zbytes = await r.read()
             else:
                 headers = {"X-API-Key": SUBSOURCE_API_KEY, "Content-Type": "application/json"}
-                async with session.post("https://api.subsource.net/api/downloadSub", headers=headers, json={"movie": cand["movie"], "lang": cand["t_lang"], "id": cand["sub_id"]}, timeout=12) as r:
+                async with session.post(
+                    "https://api.subsource.net/api/downloadSub",
+                    headers=headers,
+                    json={"movie": cand["movie"], "lang": cand["t_lang"], "id": cand["sub_id"]},
+                    timeout=12,
+                ) as r:
                     if r.status == 200:
                         zbytes = await r.read()
         except Exception:
@@ -226,12 +259,97 @@ async def mux_stream(request: web.Request):
         f.write(srt_text)
 
     cmd = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-user_agent", "Mozilla/5.0",
-        "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
-        "-i", video_url,
-        "-sub_charenc", "UTF-8", "-i", temp_file,
-        "-map", "0:v:0", "-map", "0:a?", "-map", "1:0",
-        "-c:v", "copy", "-c:a", "copy", "-c:s", "srt",
-        "-metadata:s:s:0", "language=ara",
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-user_agent",
+        "Mozilla/5.0",
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_delay_max",
+        "5",
+        "-i",
+        video_url,
+        "-sub_charenc",
+        "UTF-8",
+        "-i",
+        temp_file,
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a?",
+        "-map",
+        "1:0",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "copy",
+        "-c:s",
+        "srt",
         "-metadata:s:s:0",
+        "language=ara",
+        "-metadata:s:s:0",
+        "title=Arabic (Velo Synced)",
+        "-disposition:s:0",
+        "default",
+        "-f",
+        "matroska",
+        "pipe:1",
+    ]
+
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    resp = web.StreamResponse(
+        status=200,
+        headers={
+            "Content-Type": "video/x-matroska",
+            "Cache-Control": "no-cache",
+            "Access-Control-Allow-Origin": "*",
+        },
+    )
+    await resp.prepare(request)
+
+    try:
+        while True:
+            chunk = await proc.stdout.read(65536)
+            if not chunk:
+                break
+            await resp.write(chunk)
+    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+        pass
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        if os.path.exists(temp_file):
+            try:
+                os.remove(temp_file)
+            except Exception:
+                pass
+    return resp
+
+
+async def on_startup(app: web.Application):
+    app["session"] = aiohttp.ClientSession()
+
+
+async def on_cleanup(app: web.Application):
+    await app["session"].close()
+
+
+app = web.Application()
+app.on_startup.append(on_startup)
+app.on_cleanup.append(on_cleanup)
+app.router.add_get("/", health)
+app.router.add_get("/mux", mux_stream)
+
+if __name__ == "__main__":
+    web.run_app(app, host="0.0.0.0", port=int(os.environ.get("PORT", 8080)))
